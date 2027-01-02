@@ -399,6 +399,8 @@ private:
   std::condition_variable interrupt_condition_variable_;
   /// Mutex for protecting the global condition variable.
   std::mutex interrupt_mutex_;
+  /// Number of completed shutdowns, protected by interrupt_mutex_ (see sleep_for).
+  size_t shutdown_count_{0};
 
   /// Graph Listener which waits on graph changes for the node and is shared across nodes.
   std::shared_ptr<rclcpp::graph_listener::GraphListener> graph_listener_;

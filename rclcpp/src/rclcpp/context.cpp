@@ -372,6 +372,11 @@ Context::shutdown(const std::string & reason)
     }
   }
 
+  {
+    // Recorded so that sleep_for() notices this shutdown even if init() is called right after it
+    std::lock_guard<std::mutex> lock(interrupt_mutex_);
+    ++shutdown_count_;
+  }
   // interrupt all blocking sleep_for() and all blocking executors or wait sets
   this->interrupt_all_sleep_for();
   // remove self from the global contexts
@@ -538,19 +543,29 @@ bool
 Context::sleep_for(const std::chrono::nanoseconds & nanoseconds)
 {
   std::chrono::nanoseconds time_left = nanoseconds;
-  // A never initialized context still sleeps the full time
-  const auto is_shut_down = [this]() {return rcl_context_ && !this->is_valid();};
+  bool was_shut_down = false;
   {
     std::unique_lock<std::mutex> lock(interrupt_mutex_);
+    const auto initial_shutdown_count = shutdown_count_;
+    const auto is_shut_down = [this, initial_shutdown_count]() {
+        // The count also catches a shutdown that was already followed by another init()
+        if (shutdown_count_ != initial_shutdown_count) {
+          return true;
+        }
+        // A never initialized context still sleeps the full time
+        const auto local_rcl_context = rcl_context_;
+        return local_rcl_context && !rcl_context_is_valid(local_rcl_context.get());
+      };
     while (time_left > std::chrono::nanoseconds::zero() && !is_shut_down()) {
       auto start = std::chrono::steady_clock::now();
       // this will release the lock while waiting
       interrupt_condition_variable_.wait_for(lock, time_left);
       time_left -= std::chrono::steady_clock::now() - start;
     }
+    was_shut_down = is_shut_down();
   }
   // Return true if the timeout elapsed successfully, otherwise false.
-  return this->is_valid();
+  return !was_shut_down && this->is_valid();
 }
 
 void
